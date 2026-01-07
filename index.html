@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>İsmail Polat - Maraş MSA</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        :root { --matrix-green: #00ff41; --danger-red: #ff0000; --bg-dark: #050505; }
+        body { background: var(--bg-dark); color: var(--matrix-green); font-family: 'Courier New', monospace; margin: 0; padding: 0; }
+        
+        .header { background: #111; padding: 10px; border-bottom: 2px solid var(--matrix-green); text-align: center; }
+        .brand { font-size: 20px; font-weight: bold; color: white; }
+        .location { font-size: 10px; color: var(--matrix-green); letter-spacing: 2px; }
+
+        #map { height: 300px; width: 100%; border-bottom: 1px solid #333; }
+
+        .dashboard { padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .stat-card { background: #0c0c0c; border: 1px solid #222; padding: 10px; border-radius: 4px; text-align: center; }
+        .label { font-size: 9px; color: #666; margin-bottom: 4px; }
+        .value { font-size: 20px; font-weight: bold; }
+
+        .terminal { background: #000; height: 80px; overflow-y: scroll; font-size: 11px; padding: 8px; border-top: 1px solid #222; color: #008f11; border-bottom: 1px solid #222; }
+
+        .action-area { padding: 15px; display: flex; flex-direction: column; gap: 8px; }
+        button { padding: 16px; border: 1px solid var(--matrix-green); background: transparent; color: var(--matrix-green); font-weight: bold; border-radius: 4px; cursor: pointer; text-transform: uppercase; }
+        button:active { background: var(--matrix-green); color: #000; }
+        .rec-on { border-color: var(--danger-red); color: var(--danger-red); animation: blink 1.5s infinite; }
+
+        @keyframes blink { 0% {opacity: 1;} 50% {opacity: 0.4;} 100% {opacity: 1;} }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div class="brand">İSMAİL POLAT</div>
+    <div class="location">MARAŞ MANYETİK SAHA ANALİZÖRÜ</div>
+</div>
+
+<div id="map"></div>
+
+<div class="dashboard">
+    <div class="stat-card">
+        <div class="label">AKI GÜCÜ (µT)</div>
+        <div id="val-mag" class="value">0.00</div>
+    </div>
+    <div class="stat-card">
+        <div class="label">ANOMALİ SKORU</div>
+        <div id="val-dev" class="value">0%</div>
+    </div>
+</div>
+
+<div id="log-console" class="terminal">Sistem başlatılıyor... V4.0 Online.</div>
+
+<div class="action-area">
+    <button id="scan-btn" onclick="toggleScanner()">SİSTEMİ BAŞLAT</button>
+    <button onclick="calibrateSensor()">KALİBRE ET (SIFIRLA)</button>
+    <button onclick="saveReport()" style="border-color: #3498db; color: #3498db;">RAPORU DIŞA AKTAR (.CSV)</button>
+</div>
+
+<script>
+    let active = false;
+    let map, path, sensor;
+    let ref = 0;
+    let dataPoints = [];
+    let coords = {lat: 37.58, lng: 36.93}; // Kahramanmaraş Merkez
+
+    // Harita Hazırlığı
+    map = L.map('map').setView([coords.lat, coords.lng], 15);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+    path = L.polyline([], {color: '#00ff41', weight: 2}).addTo(map);
+
+    // Konum Kilitlenmesi
+    navigator.geolocation.watchPosition(p => {
+        coords.lat = p.coords.latitude;
+        coords.lng = p.coords.longitude;
+        if(!active) map.setView([coords.lat, coords.lng]);
+    }, null, {enableHighAccuracy: true});
+
+    function toggleScanner() {
+        const btn = document.getElementById('scan-btn');
+        if(!active) {
+            active = true;
+            btn.innerText = "TARAMA AKTİF";
+            btn.classList.add('rec-on');
+            initMagnetometer();
+            log("Sinyal alımı ve GPS eşleşmesi aktif.");
+        } else {
+            active = false;
+            btn.innerText = "SİSTEMİ BAŞLAT";
+            btn.classList.remove('rec-on');
+            log("Sistem uyku moduna alındı.");
+        }
+    }
+
+    function initMagnetometer() {
+        if ('Magnetometer' in window) {
+            sensor = new Magnetometer({frequency: 40});
+            sensor.onreading = () => {
+                let m = Math.sqrt(sensor.x**2 + sensor.y**2 + sensor.z**2);
+                document.getElementById('val-mag').innerText = m.toFixed(2);
+                
+                let diff = Math.abs(m - ref);
+                document.getElementById('val-dev').innerText = Math.min((diff * 3), 100).toFixed(1) + "%";
+
+                if (active && diff > 8) {
+                    processHit(m, diff);
+                }
+            };
+            sensor.start();
+        } else {
+            log("HATA: Donanım erişimi reddedildi.");
+        }
+    }
+
+    function processHit(m, diff) {
+        let c = diff > 40 ? '#ff0000' : diff > 20 ? '#ffff00' : '#00ff41';
+        L.circleMarker([coords.lat, coords.lng], {
+            radius: 5, fillColor: c, color: c, fillOpacity: 0.8, stroke: false
+        }).addTo(map);
+        
+        dataPoints.push({time: new Date().toLocaleTimeString(), lat: coords.lat, lng: coords.lng, val: m.toFixed(2)});
+        path.addLatLng([coords.lat, coords.lng]);
+    }
+
+    function calibrateSensor() {
+        ref = parseFloat(document.getElementById('val-mag').innerText);
+        log("Zemin kalibrasyonu tamamlandı: " + ref + " µT");
+    }
+
+    function log(m) {
+        const c = document.getElementById('log-console');
+        c.innerHTML += `> ${m}<br>`;
+        c.scrollTop = c.scrollHeight;
+    }
+
+    function saveReport() {
+        let csv = "Saat,Enlem,Boylam,Mikrotesla\n";
+        dataPoints.forEach(d => csv += `${d.time},${d.lat},${d.lng},${d.val}\n`);
+        const blob = new Blob([csv], {type: 'text/csv'});
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `ismail_polat_tarama_${Date.now()}.csv`;
+        a.click();
+    }
+</script>
+</body>
+</html>
